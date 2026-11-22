@@ -6,7 +6,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Install system dependencies required by Chromium in headless mode
+# Install system dependencies required by Chromium and text/PDF rendering in headless mode
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libnss3 \
     libnspr4 \
@@ -23,6 +23,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libasound2 \
     libatspi2.0-0 \
     libwayland-client0 \
+    libpangocairo-1.0-0 \
+    libpango-1.0-0 \
+    libcairo2 \
+    libgdk-pixbuf-2.0-0 \
+    libdbus-1-3 \
+    libxshmfence1 \
+    libgl1 \
+    fonts-liberation \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
@@ -30,6 +38,8 @@ RUN pip install --no-cache-dir -r requirements.txt \
     && python -m playwright install chromium
 
 COPY . .
+
+RUN mkdir -p /app/data/resumes
 
 EXPOSE 8000
 
