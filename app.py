@@ -122,46 +122,35 @@ def _extract_ngrams(tokens: list[str], n: int) -> list[str]:
                 phrases.append(phrase)
     return phrases
 
-
 async def html_to_pdf_bytes_async(html_content: str) -> bytes:
     if not html_content or not html_content.strip():
         raise ValueError("Rendered resume HTML is empty.")
 
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".html", encoding="utf-8", delete=True) as tmp:
-        tmp.write(html_content)
-        tmp.flush()
-        file_url = Path(tmp.name).as_uri()
-
-        async with async_playwright() as p:
-            browser = await p.chromium.launch(
-                headless=True,
-                channel="chromium",
-                args=[
-                    "--no-sandbox",
-                    "--disable-setuid-sandbox",
-                    "--disable-dev-shm-usage",
-                    "--use-gl=angle",
-                    "--use-angle=swiftshader",
-                ],
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(
+            headless=True,
+            args=[
+                "--no-sandbox",
+                "--disable-dev-shm-usage",
+            ],
+        )
+        try:
+            page = await browser.new_page(viewport={"width": 794, "height": 1123})
+            await page.set_content(html_content, wait_until="load")
+            await page.evaluate(
+                "async () => { if (document.fonts && document.fonts.ready) await document.fonts.ready; }"
             )
-            try:
-                page = await browser.new_page(viewport={"width": 794, "height": 1123})
-                await page.goto(file_url, wait_until="networkidle")
-                await page.evaluate(
-                    "async () => { if (document.fonts && document.fonts.ready) await document.fonts.ready; }"
-                )
-                await page.wait_for_timeout(200)
-                pdf_bytes = await page.pdf(
-                    format="A4",
-                    print_background=True,
-                    margin={"top": "10mm", "right": "10mm", "bottom": "10mm", "left": "10mm"},
-                )
-                if not pdf_bytes or not pdf_bytes.startswith(b"%PDF"):
-                    raise RuntimeError("Chromium produced empty or invalid PDF output.")
-                return pdf_bytes
-            finally:
-                await browser.close()
-
+            await page.wait_for_timeout(150)
+            pdf_bytes = await page.pdf(
+                format="A4",
+                print_background=True,
+                margin={"top": "10mm", "right": "10mm", "bottom": "10mm", "left": "10mm"},
+            )
+            if not pdf_bytes or not pdf_bytes.startswith(b"%PDF"):
+                raise RuntimeError("Chromium produced empty or invalid PDF output.")
+            return pdf_bytes
+        finally:
+            await browser.close()
 
 @app.get("/api/test-pdf")
 async def test_pdf():
