@@ -315,37 +315,8 @@ function loadSample() {
 
 async function loadSavedResumes() {
   const box = document.getElementById("savedList");
-  try {
-    const res = await fetch("/api/resumes?limit=20");
-    if (!res.ok) return;
-    const data = await res.json();
-    const items = data.items || [];
-    if (!items.length) {
-      box.innerHTML = '<div style="font-size:12.5px;color:#64748b;">No saved resumes yet. Generate a PDF to save its JSON &amp; PDF archive.</div>';
-      return;
-    }
-    box.innerHTML = items.map(function (it) {
-      return '<div class="saved-item">' +
-        '<div><strong>#' + it.id + ' ' + escapeHtml(it.name) + '</strong> — ' + escapeHtml(it.role || "") +
-        '<div style="font-size:11px;color:#64748b;">' + escapeHtml(it.email || "") + ' • Template: ' + escapeHtml(it.template || "classic") + '</div></div>' +
-        '<div class="saved-actions">' +
-          '<button type="button" class="btn-mini" data-load-id="' + it.id + '">Load</button>' +
-          '<a class="btn-mini" style="text-decoration:none;" href="/api/resumes/' + it.id + '/pdf" target="_blank">PDF</a>' +
-        '</div></div>';
-    }).join("");
-
-    box.querySelectorAll("button[data-load-id]").forEach(function (btn) {
-      btn.addEventListener("click", async function () {
-        const id = this.getAttribute("data-load-id");
-        const r = await fetch("/api/resumes/" + id);
-        if (r.ok) {
-          const rec = await r.json();
-          if (rec.payload) applyPayloadToForm(rec.payload);
-        }
-      });
-    });
-  } catch (e) {
-    box.innerHTML = '<div style="font-size:12px;color:#b91c1c;">Could not load saved resumes.</div>';
+  if (box) {
+    box.innerHTML = '<div style="font-size:12.5px;color:#64748b;">For privacy, generated resumes are downloaded directly to your device and are not stored or listed publicly.</div>';
   }
 }
 
@@ -444,7 +415,7 @@ async function downloadPDF() {
   const status = document.getElementById("status");
   const payload = collectData();
   btn.disabled = true;
-  status.textContent = "Generating & saving PDF...";
+  status.textContent = "Generating PDF...";
   try {
     const res = await fetch("/api/generate-pdf", {
       method: "POST",
@@ -457,7 +428,6 @@ async function downloadPDF() {
       alert("PDF generation error: " + errText);
       return;
     }
-    const savedId = res.headers.get("X-Resume-Id");
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -469,9 +439,8 @@ async function downloadPDF() {
     URL.revokeObjectURL(url);
     const pwUrl = getPlacementWallaSearchUrl();
     status.innerHTML =
-      (savedId ? ("Saved #" + savedId + " &amp; Downloaded! ") : "Downloaded! ") +
+      "Downloaded! " +
       '<a href="' + escapeHtml(pwUrl) + '" target="_blank" rel="noopener" style="color:#fef08a;text-decoration:underline;margin-left:6px;">Browse Matching Jobs &rarr;</a>';
-    loadSavedResumes();
   } catch (e) {
     status.textContent = "Network Error";
     alert("Request failed: " + e);
