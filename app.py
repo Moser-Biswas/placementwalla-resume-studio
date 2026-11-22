@@ -1,14 +1,16 @@
 from collections import Counter
+from contextlib import asynccontextmanager
 from pathlib import Path
 import re
 import traceback
 from typing import List, Optional
+
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
 from playwright.async_api import async_playwright
+from pydantic import BaseModel
 
 from utils.pdf_builder import render_resume_html
 from utils.resume_parser import extract_text_from_file, parse_resume_text
@@ -17,19 +19,20 @@ from utils.storage import get_resume_record, init_db, list_generated_resumes, sa
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 
-app = FastAPI(title="PlacementWalla Resume Studio")
-app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
-
-@app.on_event("startup")
-def on_startup():
+@asynccontextmanager
+async def lifespan(app: FastAPI):
     init_db()
+    yield
 
+
+app = FastAPI(title="PlacementWalla Resume Studio", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -120,17 +123,34 @@ def _extract_ngrams(tokens: list[str], n: int) -> list[str]:
 
 
 async def html_to_pdf_bytes_async(html_content: str) -> bytes:
+    if not html_content or not html_content.strip():
+        raise ValueError("Rendered resume HTML is empty.")
+
     async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=True)
+        browser = await p.chromium.launch(
+            headless=True,
+            args=[
+                "--no-sandbox",
+                "--disable-setuid-sandbox",
+                "--disable-dev-shm-usage",
+                "--disable-gpu",
+                "--no-zygote",
+            ],
+        )
         try:
             page = await browser.new_page(viewport={"width": 1240, "height": 1754})
-            await page.set_content(html_content, wait_until="domcontentloaded")
+            await page.set_content(html_content, wait_until="load")
+            await page.evaluate(
+                "async () => { if (document.fonts && document.fonts.ready) await document.fonts.ready; }"
+            )
             await page.emulate_media(media="print")
             pdf_bytes = await page.pdf(
                 format="A4",
                 print_background=True,
                 margin={"top": "10mm", "right": "10mm", "bottom": "10mm", "left": "10mm"},
             )
+            if not pdf_bytes or not pdf_bytes.startswith(b"%PDF"):
+                raise RuntimeError("Chromium produced empty or invalid PDF output.")
             return pdf_bytes
         finally:
             await browser.close()
@@ -139,7 +159,8 @@ async def html_to_pdf_bytes_async(html_content: str) -> bytes:
 @app.post("/api/preview-html", response_class=HTMLResponse)
 async def preview_html(payload: ResumePayload):
     try:
-        return Response(content=render_resume_html(payload.model_dump()), media_type="text/html")
+        rendered = render_resume_html(payload.model_dump())
+        return HTMLResponse(content=rendered, status_code=200)
     except Exception as exc:
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Preview failed: {exc}")
@@ -150,6 +171,9 @@ async def generate_pdf(payload: ResumePayload):
     try:
         data = payload.model_dump()
         html = render_resume_html(data)
+        print(
+            f"PDF_RENDER name={data.get('name')!r} template={data.get('template')!r} html_len={len(html)}"
+        )
         pdf_bytes = await html_to_pdf_bytes_async(html)
         safe_name = re.sub(r"[^a-zA-Z0-9_-]+", "_", (payload.name or "Resume").strip()) or "Resume"
         record_id = save_generated_resume(data, pdf_bytes, safe_name)
@@ -171,14 +195,6 @@ def get_resumes(limit: int = 50):
     return {"items": list_generated_resumes(limit=limit)}
 
 
-@app.get("/api/resumes/{record_id}")
-def get_resume(record_id: int):
-    rec = get_resume_record(record_id)
-    if not rec:
-        raise HTTPException(status_code=404, detail="Resume record not found")
-    return rec
-
-
 @app.get("/api/resumes/{record_id}/pdf")
 def get_resume_pdf(record_id: int):
     rec = get_resume_record(record_id)
@@ -189,6 +205,14 @@ def get_resume_pdf(record_id: int):
         raise HTTPException(status_code=404, detail="PDF file missing on disk")
     safe_name = re.sub(r"[^a-zA-Z0-9_-]+", "_", (rec.get("name") or "Resume").strip()) or "Resume"
     return FileResponse(full_path, media_type="application/pdf", filename=f"{safe_name}_Resume.pdf")
+
+
+@app.get("/api/resumes/{record_id}")
+def get_resume(record_id: int):
+    rec = get_resume_record(record_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Resume record not found")
+    return rec
 
 
 @app.post("/api/ats-check")
