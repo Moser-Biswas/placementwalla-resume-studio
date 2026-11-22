@@ -131,19 +131,16 @@ async def html_to_pdf_bytes_async(html_content: str) -> bytes:
             headless=True,
             args=[
                 "--no-sandbox",
-                "--disable-setuid-sandbox",
                 "--disable-dev-shm-usage",
                 "--disable-gpu",
-                "--no-zygote",
             ],
         )
         try:
-            page = await browser.new_page(viewport={"width": 1240, "height": 1754})
+            page = await browser.new_page(viewport={"width": 794, "height": 1123})
             await page.set_content(html_content, wait_until="load")
             await page.evaluate(
                 "async () => { if (document.fonts && document.fonts.ready) await document.fonts.ready; }"
             )
-            await page.emulate_media(media="print")
             pdf_bytes = await page.pdf(
                 format="A4",
                 print_background=True,
@@ -154,7 +151,6 @@ async def html_to_pdf_bytes_async(html_content: str) -> bytes:
             return pdf_bytes
         finally:
             await browser.close()
-
 
 @app.post("/api/preview-html", response_class=HTMLResponse)
 async def preview_html(payload: ResumePayload):
