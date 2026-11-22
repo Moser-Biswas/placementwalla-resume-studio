@@ -1,4 +1,3 @@
-import tempfile
 from collections import Counter
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -15,7 +14,7 @@ from pydantic import BaseModel
 
 from utils.pdf_builder import render_resume_html
 from utils.resume_parser import extract_text_from_file, parse_resume_text
-from utils.storage import get_resume_record, init_db, list_generated_resumes, save_generated_resume
+from utils.storage import init_db
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
@@ -122,6 +121,7 @@ def _extract_ngrams(tokens: list[str], n: int) -> list[str]:
                 phrases.append(phrase)
     return phrases
 
+
 async def html_to_pdf_bytes_async(html_content: str) -> bytes:
     if not html_content or not html_content.strip():
         raise ValueError("Rendered resume HTML is empty.")
@@ -152,6 +152,7 @@ async def html_to_pdf_bytes_async(html_content: str) -> bytes:
         finally:
             await browser.close()
 
+
 @app.get("/api/test-pdf")
 async def test_pdf():
     sample_html = render_resume_html({
@@ -161,6 +162,8 @@ async def test_pdf():
     })
     pdf_bytes = await html_to_pdf_bytes_async(sample_html)
     return Response(content=pdf_bytes, media_type="application/pdf")
+
+
 @app.post("/api/preview-html", response_class=HTMLResponse)
 async def preview_html(payload: ResumePayload):
     try:
@@ -176,18 +179,13 @@ async def generate_pdf(payload: ResumePayload):
     try:
         data = payload.model_dump()
         html = render_resume_html(data)
-        print(
-            f"PDF_RENDER name={data.get('name')!r} template={data.get('template')!r} html_len={len(html)}"
-        )
         pdf_bytes = await html_to_pdf_bytes_async(html)
         safe_name = re.sub(r"[^a-zA-Z0-9_-]+", "_", (payload.name or "Resume").strip()) or "Resume"
-        record_id = save_generated_resume(data, pdf_bytes, safe_name)
         return Response(
             content=pdf_bytes,
             media_type="application/pdf",
             headers={
                 "Content-Disposition": f'attachment; filename="{safe_name}_Resume.pdf"',
-                "X-Resume-Id": str(record_id),
             },
         )
     except Exception as exc:
@@ -197,27 +195,17 @@ async def generate_pdf(payload: ResumePayload):
 
 @app.get("/api/resumes")
 def get_resumes(limit: int = 50):
-    return {"items": list_generated_resumes(limit=limit)}
+    raise HTTPException(status_code=404, detail="Not found")
 
 
 @app.get("/api/resumes/{record_id}/pdf")
 def get_resume_pdf(record_id: int):
-    rec = get_resume_record(record_id)
-    if not rec or not rec.get("pdf_path"):
-        raise HTTPException(status_code=404, detail="Saved PDF not found")
-    full_path = BASE_DIR / rec["pdf_path"]
-    if not full_path.exists():
-        raise HTTPException(status_code=404, detail="PDF file missing on disk")
-    safe_name = re.sub(r"[^a-zA-Z0-9_-]+", "_", (rec.get("name") or "Resume").strip()) or "Resume"
-    return FileResponse(full_path, media_type="application/pdf", filename=f"{safe_name}_Resume.pdf")
+    raise HTTPException(status_code=404, detail="Not found")
 
 
 @app.get("/api/resumes/{record_id}")
 def get_resume(record_id: int):
-    rec = get_resume_record(record_id)
-    if not rec:
-        raise HTTPException(status_code=404, detail="Resume record not found")
-    return rec
+    raise HTTPException(status_code=404, detail="Not found")
 
 
 @app.post("/api/ats-check")
