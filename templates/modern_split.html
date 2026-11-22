@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<style>
+  @page { size: A4; margin: 0; }
+  body {
+    font-family: "Segoe UI", Arial, sans-serif;
+    margin: 0;
+    display: grid;
+    grid-template-columns: 33% 67%;
+    min-height: 277mm;
+    --accent: {{ accent }};
+  }
+  .sidebar { background: #0f172a; color: #f8fafc; padding: 18px 16px; }
+  .s-name { font-size: 16pt; font-weight: 800; margin: 0 0 3px; line-height: 1.2; }
+  .s-role { font-size: 10pt; color: #86efac; font-weight: 600; margin-bottom: 14px; }
+  .s-title {
+    font-size: 9pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.6px;
+    color: #86efac; border-bottom: 1px solid #334155; padding-bottom: 2px; margin: 12px 0 6px;
+  }
+  .s-item { font-size: 9pt; color: #cbd5e1; margin-bottom: 4px; word-break: break-word; }
+  .main { padding: 18px 20px; color: #111827; }
+  .m-title {
+    font-size: 10.5pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px;
+    color: var(--accent); border-bottom: 2px solid var(--accent); padding-bottom: 2px; margin: 12px 0 7px;
+    break-after: avoid;
+  }
+  .m-title:first-child { margin-top: 0; }
+  .entry { margin-bottom: 8px; break-inside: avoid; }
+  .entry-top { display: flex; justify-content: space-between; font-weight: 700; font-size: 10pt; color: #0f172a; }
+  .entry-sub { font-size: 9pt; font-weight: 600; color: #4b5563; margin-bottom: 2px; }
+  .desc { margin: 0; white-space: pre-line; font-size: 9.5pt; color: #1f2937; line-height: 1.4; }
+</style>
+</head>
+<body>
+  <div class="sidebar">
+    <h1 class="s-name">{{ name }}</h1>
+    <div class="s-role">{{ role }}</div>
+    <div class="s-title">Contact</div>
+    {% for c in contacts %}<div class="s-item">{{ c }}</div>{% endfor %}
+    {% if skills %}
+      <div class="s-title">Key Skills</div>
+      {% for sk in skills %}<div class="s-item">• {{ sk }}</div>{% endfor %}
+    {% endif %}
+    {% if extra %}
+      <div class="s-title">Additional</div>
+      <div class="s-item">{{ extra }}</div>
+    {% endif %}
+  </div>
+  <div class="main">
+    {% if summary %}<div class="m-title">Summary</div><p class="desc">{{ summary }}</p>{% endif %}
+    {% if experience %}
+      <div class="m-title">Experience</div>
+      {% for item in experience %}
+        {% if item.title or item.comp or item.desc %}
+        <div class="entry">
+          <div class="entry-top"><span>{{ item.title }}</span><span>{{ item.dur }}</span></div>
+          {% if item.comp %}<div class="entry-sub">{{ item.comp }}</div>{% endif %}
+          {% if item.desc %}<p class="desc">{{ item.desc }}</p>{% endif %}
+        </div>
+        {% endif %}
+      {% endfor %}
+    {% endif %}
+    {% if education %}
+      <div class="m-title">Education</div>
+      {% for edu in education %}
+        {% if edu.deg or edu.inst %}
+        <div class="entry">
+          <div class="entry-top"><span>{{ edu.deg }}</span><span>{{ edu.yr }}</span></div>
+          {% if edu.inst %}<div class="entry-sub">{{ edu.inst }}</div>{% endif %}
+        </div>
+        {% endif %}
+      {% endfor %}
+    {% endif %}
+    {% if projects %}
+      <div class="m-title">Projects</div>
+      {% for proj in projects %}
+        {% if proj.title or proj.desc %}
+        <div class="entry">
+          <div class="entry-top"><span>{{ proj.title }}</span></div>
+          {% if proj.desc %}<p class="desc">{{ proj.desc }}</p>{% endif %}
+        </div>
+        {% endif %}
+      {% endfor %}
+    {% endif %}
+  </div>
+</body>
+</html>

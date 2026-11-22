@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<style>
+  @page { size: A4; margin: 0; }
+  body {
+    font-family: "Segoe UI", Arial, sans-serif;
+    color: #111827;
+    margin: 0;
+    font-size: 10.2pt;
+    line-height: 1.42;
+    --accent: {{ accent }};
+  }
+  .banner { background: var(--accent); color: #ffffff; padding: 16px 22px; }
+  .name { font-size: 20pt; font-weight: 800; margin: 0; }
+  .role { font-size: 11pt; font-weight: 600; opacity: 0.92; margin: 2px 0 6px; }
+  .contacts { font-size: 9.2pt; opacity: 0.95; }
+  .content { padding: 14px 22px 18px; }
+  .sec-title {
+    font-size: 10pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px;
+    color: var(--accent); border-bottom: 1.5px solid #e2e8f0; padding-bottom: 2px;
+    margin: 11px 0 6px; break-after: avoid;
+  }
+  .entry { margin-bottom: 8px; break-inside: avoid; }
+  .entry-top { display: flex; justify-content: space-between; font-weight: 700; color: #0f172a; }
+  .entry-sub { font-size: 9.4pt; font-weight: 600; color: #4b5563; }
+  .desc { margin: 0; white-space: pre-line; font-size: 9.6pt; color: #1f2937; }
+</style>
+</head>
+<body>
+  <div class="banner">
+    <h1 class="name">{{ name }}</h1>
+    <div class="role">{{ role }}</div>
+    <div class="contacts">{{ contacts | join("  •  ") }}</div>
+  </div>
+  <div class="content">
+    {% if summary %}<div class="sec-title">Executive Profile</div><p class="desc">{{ summary }}</p>{% endif %}
+    {% if experience %}
+      <div class="sec-title">Leadership &amp; Work Experience</div>
+      {% for item in experience %}
+        {% if item.title or item.comp or item.desc %}
+        <div class="entry">
+          <div class="entry-top"><span>{{ item.title }}</span><span>{{ item.dur }}</span></div>
+          {% if item.comp %}<div class="entry-sub">{{ item.comp }}</div>{% endif %}
+          {% if item.desc %}<p class="desc">{{ item.desc }}</p>{% endif %}
+        </div>
+        {% endif %}
+      {% endfor %}
+    {% endif %}
+    {% if education %}
+      <div class="sec-title">Education</div>
+      {% for edu in education %}
+        {% if edu.deg or edu.inst %}
+        <div class="entry">
+          <div class="entry-top"><span>{{ edu.deg }}</span><span>{{ edu.yr }}</span></div>
+          {% if edu.inst %}<div class="entry-sub">{{ edu.inst }}</div>{% endif %}
+        </div>
+        {% endif %}
+      {% endfor %}
+    {% endif %}
+    {% if projects %}
+      <div class="sec-title">Key Initiatives &amp; Projects</div>
+      {% for proj in projects %}
+        {% if proj.title or proj.desc %}
+        <div class="entry">
+          <div class="entry-top"><span>{{ proj.title }}</span></div>
+          {% if proj.desc %}<p class="desc">{{ proj.desc }}</p>{% endif %}
+        </div>
+        {% endif %}
+      {% endfor %}
+    {% endif %}
+    {% if skills %}<div class="sec-title">Core Competencies</div><p class="desc">{{ skills | join(" • ") }}</p>{% endif %}
+    {% if extra %}<div class="sec-title">Certifications &amp; Languages</div><p class="desc">{{ extra }}</p>{% endif %}
+  </div>
+</body>
+</html>
