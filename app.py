@@ -1,5 +1,7 @@
 from collections import Counter
 from contextlib import asynccontextmanager
+import json
+import os
 from pathlib import Path
 import re
 import traceback
@@ -11,6 +13,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from playwright.async_api import async_playwright
 from pydantic import BaseModel
+import requests
 
 from utils.pdf_builder import render_resume_html
 from utils.resume_parser import extract_text_from_file, parse_resume_text
@@ -101,6 +104,21 @@ class AtsCheckPayload(BaseModel):
     projects: List[ProjItem] = []
 
 
+class ApplicationScoreRequest(BaseModel):
+    jobTitle: str = ""
+    jobDescription: str = ""
+    jobLocation: str = ""
+    jobExperience: str = ""
+    screeningQuestion: str = ""
+    candidateName: str = ""
+    candidateCity: str = ""
+    candidateQualification: str = ""
+    candidateExperience: str = ""
+    candidateSkills: List[str] = []
+    screeningAnswer: str = ""
+    coverPitch: str = ""
+
+
 def _clean_terms(text: str) -> list[str]:
     cleaned = re.sub(r"[^a-zA-Z0-9+#./\s-]", " ", (text or "").lower())
     tokens = []
@@ -120,6 +138,47 @@ def _extract_ngrams(tokens: list[str], n: int) -> list[str]:
             if len(phrase) >= 5:
                 phrases.append(phrase)
     return phrases
+
+
+def _fallback_score(req: ApplicationScoreRequest) -> dict:
+    jd_text = f"{req.jobTitle} {req.jobDescription} {req.jobExperience}".lower()
+    matched = [
+        s.strip()
+        for s in req.candidateSkills
+        if s and s.strip() and s.strip().lower() in jd_text
+    ]
+
+    score = 52 + min(30, len(matched) * 10)
+    if (
+        req.candidateCity
+        and req.jobLocation
+        and req.candidateCity.strip().lower() in req.jobLocation.strip().lower()
+    ):
+        score += 10
+    if req.screeningQuestion.strip() and req.screeningAnswer.strip():
+        score += 6
+    score = max(20, min(96, score))
+
+    skills_part = (
+        f"Matches skills: {', '.join(matched[:3])}."
+        if matched
+        else "General profile match."
+    )
+    summary = (
+        f"{req.candidateExperience or 'Fresher'} candidate "
+        f"({req.candidateQualification or 'Graduate'}) in "
+        f"{req.candidateCity or 'India'}. {skills_part}"
+    )
+
+    flags: list[str] = []
+    if req.screeningQuestion.strip() and not req.screeningAnswer.strip():
+        flags.append("No screening answer provided")
+
+    return {
+        "aiMatchScore": score,
+        "aiSummary": summary[:220],
+        "aiFlags": flags,
+    }
 
 
 async def html_to_pdf_bytes_async(html_content: str) -> bytes:
@@ -314,6 +373,79 @@ async def parse_resume_endpoint(file: UploadFile = File(...)):
     except Exception as exc:
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Resume parsing failed: {exc}")
+
+
+@app.post("/api/score-application")
+async def score_application(req: ApplicationScoreRequest):
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return _fallback_score(req)
+
+    prompt = f"""You are an Indian hiring assistant for PlacementWalla across operations, logistics, retail, MSME, analytics, and corporate roles.
+Score this candidate for the opening. Return ONLY valid JSON with exact keys:
+- "aiMatchScore": integer from 0 to 100
+- "aiSummary": concise 2-sentence digest (max 210 characters) covering relevant experience, location/role alignment, key skills, and screening answer
+- "aiFlags": list of 0 to 2 short strings noting gaps (e.g., "Missing screening answer", "City mismatch"), or [] if none.
+
+JOB:
+Title: {req.jobTitle}
+Location: {req.jobLocation}
+Required Experience: {req.jobExperience}
+Description: {req.jobDescription[:1200]}
+Screening Question: {req.screeningQuestion}
+
+CANDIDATE:
+Name: {req.candidateName}
+City: {req.candidateCity}
+Qualification: {req.candidateQualification}
+Experience: {req.candidateExperience}
+Skills: {", ".join(req.candidateSkills)}
+Screening Answer: {req.screeningAnswer}
+Candidate Note: {req.coverPitch}
+"""
+
+    try:
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"gemini-2.5-flash:generateContent?key={api_key}"
+        )
+        payload = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "temperature": 0.2,
+                "responseMimeType": "application/json",
+            },
+        }
+        resp = requests.post(url, json=payload, timeout=12)
+        resp.raise_for_status()
+
+        raw_text = (
+            resp.json()
+            .get("candidates", [{}])[0]
+            .get("content", {})
+            .get("parts", [{}])[0]
+            .get("text", "{}")
+        )
+        parsed = json.loads(raw_text)
+
+        score = max(0, min(100, int(parsed.get("aiMatchScore", 65))))
+        summary = str(parsed.get("aiSummary", "")).strip()[:240]
+        flags = [
+            str(f).strip()
+            for f in (parsed.get("aiFlags") or [])
+            if str(f).strip()
+        ][:2]
+
+        if not summary:
+            return _fallback_score(req)
+
+        return {
+            "aiMatchScore": score,
+            "aiSummary": summary,
+            "aiFlags": flags,
+        }
+    except Exception:
+        return _fallback_score(req)
 
 
 @app.get("/")
