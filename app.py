@@ -1,5 +1,6 @@
 from collections import Counter
 from contextlib import asynccontextmanager
+import base64
 import json
 import os
 from pathlib import Path
@@ -119,6 +120,46 @@ class ApplicationScoreRequest(BaseModel):
     coverPitch: str = ""
 
 
+class TailorWorkItem(BaseModel):
+    company: str = ""
+    jobTitle: str = ""
+    duration: str = ""
+    rolesResponsibilities: str = ""
+
+
+class TailorEduItem(BaseModel):
+    degree: str = ""
+    institution: str = ""
+    specialization: str = ""
+    passingYear: str = ""
+
+
+class TailorProofItem(BaseModel):
+    title: str = ""
+    url: str = ""
+    description: str = ""
+
+
+class TailorResumeRequest(BaseModel):
+    jobTitle: str = ""
+    jobCompany: str = ""
+    jobLocation: str = ""
+    jobDescription: str = ""
+    candidateName: str = "Candidate"
+    candidatePhone: str = ""
+    candidateEmail: str = ""
+    candidateCity: str = ""
+    candidateQualification: str = ""
+    candidateExperience: str = ""
+    candidatePreferredRoles: str = ""
+    candidateSkills: List[str] = []
+    workExperiences: List[TailorWorkItem] = []
+    educationHistory: List[TailorEduItem] = []
+    proofOfWork: List[TailorProofItem] = []
+    template: str = "classic"
+    accent: str = "#0d47a1"
+
+
 def _clean_terms(text: str) -> list[str]:
     cleaned = re.sub(r"[^a-zA-Z0-9+#./\s-]", " ", (text or "").lower())
     tokens = []
@@ -178,6 +219,59 @@ def _fallback_score(req: ApplicationScoreRequest) -> dict:
         "aiMatchScore": score,
         "aiSummary": summary[:220],
         "aiFlags": flags,
+    }
+
+
+def _fallback_tailor(req: TailorResumeRequest) -> dict:
+    jd_lower = f"{req.jobTitle} {req.jobDescription}".lower()
+    matched_skills = [
+        s.strip()
+        for s in req.candidateSkills
+        if s and s.strip() and s.strip().lower() in jd_lower
+    ]
+    other_skills = [
+        s.strip()
+        for s in req.candidateSkills
+        if s and s.strip() and s not in matched_skills
+    ]
+    ordered_skills = matched_skills + other_skills
+
+    exp_label = req.candidateExperience.strip() or "Motivated"
+    qual_label = req.candidateQualification.strip() or "graduate"
+    city_label = f" based in {req.candidateCity.strip()}" if req.candidateCity.strip() else ""
+    target_role = req.jobTitle.strip() or req.candidatePreferredRoles.strip() or "the target role"
+    top_skill_str = (
+        f" Skilled in {', '.join(ordered_skills[:5])}."
+        if ordered_skills
+        else ""
+    )
+
+    summary = (
+        f"{exp_label} {qual_label} professional{city_label} applying for {target_role}"
+        f"{f' at {req.jobCompany.strip()}' if req.jobCompany.strip() else ''}.{top_skill_str}"
+    )
+
+    experiences = [
+        {
+            "title": w.jobTitle,
+            "comp": w.company,
+            "dur": w.duration,
+            "desc": w.rolesResponsibilities,
+        }
+        for w in req.workExperiences
+        if w.jobTitle.strip() or w.company.strip() or w.rolesResponsibilities.strip()
+    ]
+
+    highlights = []
+    if matched_skills:
+        highlights.append(f"Prioritized {len(matched_skills)} JD-matching skill(s)")
+    highlights.append("Aligned career summary to target job title")
+
+    return {
+        "summary": summary[:450],
+        "skills": ", ".join(ordered_skills),
+        "experience": experiences,
+        "highlights": highlights,
     }
 
 
@@ -446,6 +540,167 @@ Candidate Note: {req.coverPitch}
         }
     except Exception:
         return _fallback_score(req)
+
+
+@app.post("/api/tailor-resume")
+async def tailor_resume(req: TailorResumeRequest):
+    tailored = _fallback_tailor(req)
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+
+    if api_key and (req.jobTitle.strip() or req.jobDescription.strip()):
+        work_json = json.dumps(
+            [w.model_dump() for w in req.workExperiences],
+            ensure_ascii=False,
+        )
+        prompt = f"""You are an ATS resume specialist for PlacementWalla (India).
+Tailor this candidate's existing profile to the target job WITHOUT fabricating any fake companies, job titles, dates, degrees, or unverified skills.
+Return ONLY valid JSON with exact keys:
+- "summary": 2-3 sentence ATS-ready career summary (max 380 characters) highlighting real strengths aligned to the target role
+- "skills": comma-separated string reordering the candidate's existing skills so JD-relevant skills appear first
+- "experience": array of objects with exact keys "title", "comp", "dur", "desc" preserving every real company, job title, and duration while refining "desc" bullets to mirror JD keywords truthfully
+- "highlights": array of 2-3 short bullet strings (max 80 chars each) explaining what was tailored.
+
+TARGET JOB:
+Title: {req.jobTitle}
+Company: {req.jobCompany}
+Location: {req.jobLocation}
+Description: {req.jobDescription[:1600]}
+
+CANDIDATE REAL DATA:
+Name: {req.candidateName}
+City: {req.candidateCity}
+Qualification: {req.candidateQualification}
+Experience Level: {req.candidateExperience}
+Preferred Roles: {req.candidatePreferredRoles}
+Existing Skills: {", ".join(req.candidateSkills)}
+Work History: {work_json}
+"""
+        try:
+            url = (
+                "https://generativelanguage.googleapis.com/v1beta/models/"
+                f"gemini-2.5-flash:generateContent?key={api_key}"
+            )
+            payload = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {
+                    "temperature": 0.25,
+                    "responseMimeType": "application/json",
+                },
+            }
+            resp = requests.post(url, json=payload, timeout=15)
+            resp.raise_for_status()
+            raw_text = (
+                resp.json()
+                .get("candidates", [{}])[0]
+                .get("content", {})
+                .get("parts", [{}])[0]
+                .get("text", "{}")
+            )
+            parsed = json.loads(raw_text)
+
+            ai_summary = str(parsed.get("summary", "")).strip()
+            ai_skills = str(parsed.get("skills", "")).strip()
+            ai_exp_raw = parsed.get("experience")
+            ai_highlights = parsed.get("highlights")
+
+            if ai_summary:
+                tailored["summary"] = ai_summary[:450]
+            if ai_skills:
+                tailored["skills"] = ai_skills[:500]
+            if isinstance(ai_exp_raw, list) and len(ai_exp_raw) > 0:
+                cleaned_exp = []
+                for idx, item in enumerate(ai_exp_raw):
+                    if not isinstance(item, dict):
+                        continue
+                    orig = (
+                        req.workExperiences[idx]
+                        if idx < len(req.workExperiences)
+                        else None
+                    )
+                    cleaned_exp.append({
+                        "title": (orig.jobTitle if orig else str(item.get("title", ""))).strip(),
+                        "comp": (orig.company if orig else str(item.get("comp", ""))).strip(),
+                        "dur": (orig.duration if orig else str(item.get("dur", ""))).strip(),
+                        "desc": str(
+                            item.get("desc")
+                            or (orig.rolesResponsibilities if orig else "")
+                        ).strip(),
+                    })
+                if cleaned_exp:
+                    tailored["experience"] = cleaned_exp
+            if isinstance(ai_highlights, list):
+                cleaned_hl = [str(h).strip() for h in ai_highlights if str(h).strip()][:3]
+                if cleaned_hl:
+                    tailored["highlights"] = cleaned_hl
+        except Exception:
+            pass
+
+    education_items = [
+        {
+            "deg": (
+                f"{ed.degree.strip()} ({ed.specialization.strip()})"
+                if ed.degree.strip() and ed.specialization.strip()
+                else ed.degree.strip()
+            ),
+            "inst": ed.institution.strip(),
+            "yr": ed.passingYear.strip(),
+        }
+        for ed in req.educationHistory
+        if ed.degree.strip() or ed.institution.strip()
+    ]
+
+    if not education_items and req.candidateQualification.strip():
+        education_items.append({
+            "deg": req.candidateQualification.strip(),
+            "inst": "",
+            "yr": "",
+        })
+
+    project_items = [
+        {
+            "title": p.title.strip(),
+            "desc": " — ".join(
+                part for part in [p.description.strip(), p.url.strip()] if part
+            ),
+        }
+        for p in req.proofOfWork
+        if p.title.strip() or p.description.strip()
+    ]
+
+    resume_data = {
+        "template": req.template or "classic",
+        "accent": req.accent or "#0d47a1",
+        "name": req.candidateName.strip() or "Candidate",
+        "role": req.jobTitle.strip() or req.candidatePreferredRoles.strip(),
+        "phone": req.candidatePhone.strip(),
+        "email": req.candidateEmail.strip(),
+        "city": req.candidateCity.strip(),
+        "link": req.proofOfWork[0].url.strip() if req.proofOfWork and req.proofOfWork[0].url else "",
+        "summary": tailored["summary"],
+        "skills": tailored["skills"],
+        "extra": "",
+        "experience": tailored["experience"],
+        "education": education_items,
+        "projects": project_items,
+    }
+
+    try:
+        html = render_resume_html(resume_data)
+        pdf_bytes = await html_to_pdf_bytes_async(html)
+        safe_name = re.sub(r"[^a-zA-Z0-9_-]+", "_", (req.candidateName or "Candidate").strip()) or "Candidate"
+        safe_role = re.sub(r"[^a-zA-Z0-9_-]+", "_", (req.jobTitle or "Tailored").strip())[:28] or "Tailored"
+        filename = f"{safe_name}_{safe_role}_Resume.pdf"
+
+        return {
+            "pdfBase64": base64.b64encode(pdf_bytes).decode("ascii"),
+            "filename": filename,
+            "tailoredSummary": tailored["summary"],
+            "tailoredSkills": tailored["skills"],
+            "highlights": tailored["highlights"],
+        }
+    except Exception as exc:
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"Tailored PDF generation failed: {exc}")
 
 
 @app.get("/")
