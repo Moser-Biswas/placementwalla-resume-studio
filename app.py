@@ -275,6 +275,18 @@ def _fallback_tailor(req: TailorResumeRequest) -> dict:
     }
 
 
+def _fallback_voice_review() -> dict:
+    return {
+        "transcript": "Audio recorded clearly. Configure GEMINI_API_KEY on the server for live multi-language transcription.",
+        "tips": [
+            "Open with your current role, years of experience, and location in the first 10 seconds.",
+            "Mention 1 concrete metric or achievement (e.g., daily orders handled, inventory accuracy).",
+            "End clearly by confirming shift flexibility and immediate availability.",
+        ],
+        "overallFeedback": "Good effort! Keep a steady pace and highlight practical work experience.",
+    }
+
+
 async def html_to_pdf_bytes_async(html_content: str) -> bytes:
     if not html_content or not html_content.strip():
         raise ValueError("Rendered resume HTML is empty.")
@@ -701,6 +713,95 @@ Work History: {work_json}
     except Exception as exc:
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Tailored PDF generation failed: {exc}")
+
+
+@app.post("/api/review-voice-intro")
+async def review_voice_intro(file: UploadFile = File(...)):
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="No audio file provided.")
+
+    audio_bytes = await file.read()
+    if len(audio_bytes) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Audio file too large (max 10 MB).")
+
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return _fallback_voice_review()
+
+    ext = Path(file.filename).suffix.lower()
+    mime_map = {
+        ".m4a": "audio/mp4",
+        ".mp4": "audio/mp4",
+        ".mp3": "audio/mpeg",
+        ".wav": "audio/wav",
+        ".aac": "audio/aac",
+        ".webm": "audio/webm",
+    }
+    mime_type = mime_map.get(ext, file.content_type or "audio/mp4")
+    audio_b64 = base64.b64encode(audio_bytes).decode("ascii")
+
+    prompt = """You are an Indian HR interview coach on PlacementWalla helping operations, retail, logistics, BFSI, and MSME candidates.
+Listen to this candidate's 30–60 second voice introduction (they may speak in English, Hindi, Bengali, or Hinglish).
+Return ONLY valid JSON with exact keys:
+- "transcript": clean, accurate English translation/transcript of what the candidate said (max 450 chars)
+- "tips": array of up to 3 short, actionable coaching tips (max 95 chars each) on clarity, pace, structure, and confidence
+- "overallFeedback": 1 encouraging summary sentence (max 140 chars).
+"""
+
+    try:
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"gemini-2.5-flash:generateContent?key={api_key}"
+        )
+        payload = {
+            "contents": [
+                {
+                    "parts": [
+                        {"text": prompt},
+                        {
+                            "inline_data": {
+                                "mime_type": mime_type,
+                                "data": audio_b64,
+                            }
+                        },
+                    ]
+                }
+            ],
+            "generationConfig": {
+                "temperature": 0.25,
+                "responseMimeType": "application/json",
+            },
+        }
+        resp = requests.post(url, json=payload, timeout=25)
+        resp.raise_for_status()
+
+        raw_text = (
+            resp.json()
+            .get("candidates", [{}])[0]
+            .get("content", {})
+            .get("parts", [{}])[0]
+            .get("text", "{}")
+        )
+        parsed = json.loads(raw_text)
+
+        transcript = str(parsed.get("transcript", "")).strip()[:500]
+        tips = [
+            str(t).strip()[:120]
+            for t in (parsed.get("tips") or [])
+            if str(t).strip()
+        ][:3]
+        overall = str(parsed.get("overallFeedback", "")).strip()[:180]
+
+        if not transcript or not tips:
+            return _fallback_voice_review()
+
+        return {
+            "transcript": transcript,
+            "tips": tips,
+            "overallFeedback": overall or "Clear introduction—ready to attach to your profile!",
+        }
+    except Exception:
+        return _fallback_voice_review()
 
 
 @app.get("/")
